@@ -41,19 +41,51 @@ namespace
 		}
 		return false;
 	}
+
+	bool IsUBETextureKey(std::string_view a_key)
+	{
+		if (a_key.empty())
+			return false;
+		return ContainsCaseInsensitive(a_key, "!ube") ||
+		       ContainsCaseInsensitive(a_key, "/ube/") ||
+		       ContainsCaseInsensitive(a_key, "\\ube\\") ||
+		       ContainsCaseInsensitive(a_key, "_ube") ||
+		       ContainsCaseInsensitive(a_key, "ube_") ||
+		       (a_key.size() >= 4 && (ContainsCaseInsensitive(a_key.substr(0, 4), "ube/") || ContainsCaseInsensitive(a_key.substr(0, 4), "ube\\")));
+	}
 }
 
 bool Skin::ShouldApplyToActor(RE::Actor* a_actor) const
 {
-	const auto scope = static_cast<Scope>(std::clamp(settings.ApplyScope, 0, static_cast<int>(Scope::PlayerUBEOnly)));
+	const auto scope = static_cast<Scope>(std::clamp(settings.ApplyScope, 0, static_cast<int>(Scope::UBEOnly)));
 	if (scope == Scope::All)
 		return true;
+	if (scope == Scope::UBEOnly)
+		return a_actor && IsUBERace(a_actor->GetRace());
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	if (!a_actor || !player || a_actor != player)
 		return false;
 	if (scope == Scope::PlayerOnly)
 		return true;
 	return IsUBERace(a_actor->GetRace());
+}
+
+bool Skin::ShouldApplyToEntry(const GeometryEntry& a_entry) const
+{
+	const auto scope = static_cast<Scope>(std::clamp(settings.ApplyScope, 0, static_cast<int>(Scope::UBEOnly)));
+	if (scope == Scope::All)
+		return true;
+	const auto actorPtr = a_entry.actor.get();
+	if (ShouldApplyToActor(actorPtr.get()))
+		return true;
+	if (scope == Scope::UBEOnly)
+		return IsUBETextureKey(a_entry.diffuseKey) || IsUBETextureKey(a_entry.normalKey);
+	if (scope == Scope::PlayerUBEOnly) {
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (player && actorPtr.get() == player)
+			return IsUBETextureKey(a_entry.diffuseKey) || IsUBETextureKey(a_entry.normalKey);
+	}
+	return false;
 }
 
 void Skin::Invalidate(bool a_resources)
@@ -388,8 +420,7 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 		}
 		if (SkinMaterials::IsCompatible(a_pass->shaderProperty)) {
 			auto& entry = Observe(a_pass->geometry, a_pass->shaderProperty);
-			const auto actorPtr = entry.actor.get();
-			if (ShouldApplyToActor(actorPtr.get())) {
+			if (ShouldApplyToEntry(entry)) {
 				data.profile = DefaultData(entry.head);
 				data.profile.skinDetailParams.w = 0;
 				if (entry.ready && entry.revision == revision && entry.characterRevision == characterRevision) {
