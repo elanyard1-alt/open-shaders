@@ -16,6 +16,7 @@ void Skin::LoadSettings(json& a_json)
 	Settings next;
 	try {
 		next.EnableSkin = a_json.value("EnableSkin", next.EnableSkin);
+		next.ApplyScope = std::clamp(a_json.value("ApplyScope", next.ApplyScope), 0, static_cast<int>(Scope::PlayerUBEOnly));
 		next.DetailTexture = a_json.value("DetailTexture", next.DetailTexture);
 		next.MaterialOutputFolder = a_json.value("MaterialOutputFolder", next.MaterialOutputFolder);
 		auto number = [&](const char* name, float& value, float minimum, float maximum) {
@@ -65,7 +66,7 @@ void Skin::SaveSettings(json& a_json)
 	const auto fields = ParameterTable();
 	for (size_t i = 0; i < fields.size(); ++i)
 		profile[SettingName(i)] = fields[i].integer ? json(settings.DefaultProfile.values[i] != 0) : json(settings.DefaultProfile.values[i]);
-	a_json = { { "EnableSkin", settings.EnableSkin }, { "DefaultProfile", profile },
+	a_json = { { "EnableSkin", settings.EnableSkin }, { "ApplyScope", settings.ApplyScope }, { "DefaultProfile", profile },
 		{ "DetailTexture", settings.DetailTexture }, { "MaterialOutputFolder", settings.MaterialOutputFolder },
 		{ "ExtraSkinWetness", settings.ExtraSkinWetness }, { "WetFadeTime", settings.WetFadeTime },
 		{ "StartSweat", settings.StartSweat }, { "FullSweat", settings.FullSweat }, { "WetParams", settings.WetParams } };
@@ -82,6 +83,16 @@ void Skin::DrawSettings()
 {
 	std::lock_guard lock(mutex);
 	bool changed = ImGui::Checkbox(T("feature.skin.enable_advanced_skin", "Enable Advanced Skin"), &settings.EnableSkin);
+	static constexpr std::array<const char*, 3> scopeLabels{
+		"All",
+		"Player Only",
+		"Player UBE Only"
+	};
+	int scopeIndex = std::clamp(settings.ApplyScope, 0, static_cast<int>(scopeLabels.size()) - 1);
+	if (ImGui::Combo(T("feature.skin.apply_scope", "Apply Scope"), &scopeIndex, scopeLabels.data(), static_cast<int>(scopeLabels.size()))) {
+		settings.ApplyScope = scopeIndex;
+		changed = true;
+	}
 	ImGui::TextWrapped("%s", T("feature.skin.global_material_inheritance_v2", "Applies to all compatible skin. A skin texture's material file and per-character adjustments override only the values they explicitly set. Edit them in CS Editor > Skin Editor."));
 	if (ImGui::CollapsingHeader(T("feature.skin.common_parameters", "Common skin parameters"), ImGuiTreeNodeFlags_DefaultOpen)) {
 		const auto fields = ParameterTable();
