@@ -4,9 +4,89 @@
 #include "Globals.h"
 #include "State.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 
 using namespace SkinMaterials;
+
+namespace
+{
+	bool ContainsCaseInsensitive(std::string_view a_haystack, std::string_view a_needle)
+	{
+		if (a_needle.empty() || a_haystack.size() < a_needle.size())
+			return false;
+		const auto it = std::search(
+			a_haystack.begin(), a_haystack.end(),
+			a_needle.begin(), a_needle.end(),
+			[](char a_lhs, char a_rhs) {
+				return std::tolower(static_cast<unsigned char>(a_lhs)) ==
+				       std::tolower(static_cast<unsigned char>(a_rhs));
+			});
+		return it != a_haystack.end();
+	}
+
+	bool IsUBERace(const RE::TESRace* a_race)
+	{
+		if (!a_race)
+			return false;
+		if (const char* edid = a_race->GetFormEditorID(); edid && *edid) {
+			if (ContainsCaseInsensitive(edid, "00ube") || ContainsCaseInsensitive(edid, "ube_") || ContainsCaseInsensitive(edid, "_ube"))
+				return true;
+		}
+		if (const auto* file = a_race->GetFile(0)) {
+			const auto filename = file->GetFilename();
+			if (ContainsCaseInsensitive(filename, "ube"))
+				return true;
+		}
+		return false;
+	}
+
+	bool IsUBETextureKey(std::string_view a_key)
+	{
+		if (a_key.empty())
+			return false;
+		return ContainsCaseInsensitive(a_key, "!ube") ||
+		       ContainsCaseInsensitive(a_key, "/ube/") ||
+		       ContainsCaseInsensitive(a_key, "\\ube\\") ||
+		       ContainsCaseInsensitive(a_key, "_ube") ||
+		       ContainsCaseInsensitive(a_key, "ube_") ||
+		       (a_key.size() >= 4 && (ContainsCaseInsensitive(a_key.substr(0, 4), "ube/") || ContainsCaseInsensitive(a_key.substr(0, 4), "ube\\")));
+	}
+}
+
+bool Skin::ShouldApplyToActor(RE::Actor* a_actor) const
+{
+	const auto scope = static_cast<Scope>(std::clamp(settings.ApplyScope, 0, static_cast<int>(Scope::UBEOnly)));
+	if (scope == Scope::All)
+		return true;
+	if (scope == Scope::UBEOnly)
+		return a_actor && IsUBERace(a_actor->GetRace());
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	if (!a_actor || !player || a_actor != player)
+		return false;
+	if (scope == Scope::PlayerOnly)
+		return true;
+	return IsUBERace(a_actor->GetRace());
+}
+
+bool Skin::ShouldApplyToEntry(const GeometryEntry& a_entry) const
+{
+	const auto scope = static_cast<Scope>(std::clamp(settings.ApplyScope, 0, static_cast<int>(Scope::UBEOnly)));
+	if (scope == Scope::All)
+		return true;
+	const auto actorPtr = a_entry.actor.get();
+	if (ShouldApplyToActor(actorPtr.get()))
+		return true;
+	if (scope == Scope::UBEOnly)
+		return IsUBETextureKey(a_entry.diffuseKey) || IsUBETextureKey(a_entry.normalKey);
+	if (scope == Scope::PlayerUBEOnly) {
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		if (player && actorPtr.get() == player)
+			return IsUBETextureKey(a_entry.diffuseKey) || IsUBETextureKey(a_entry.normalKey);
+	}
+	return false;
+}
 
 void Skin::Invalidate(bool a_resources)
 {
@@ -334,26 +414,30 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 	data.profile.skinParams.w = 0;
 	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
 		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
-		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
-			data.skinPerGeometry = GetWetness(a_pass->geometry);
+		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned)) {
+			if (settings.ApplyScope == static_cast<int>(Scope::All) || ShouldApplyToActor(SkinSurfaces::Owner(a_pass->geometry)))
+				data.skinPerGeometry = GetWetness(a_pass->geometry);
+		}
 		if (SkinMaterials::IsCompatible(a_pass->shaderProperty)) {
 			auto& entry = Observe(a_pass->geometry, a_pass->shaderProperty);
-			data.profile = DefaultData(entry.head);
-			data.profile.skinDetailParams.w = 0;
-			if (entry.ready && entry.revision == revision && entry.characterRevision == characterRevision) {
-				data.profile = MakeData(entry.effective, entry.head);
-				for (size_t i = 0; i < entry.textures.size(); ++i) {
-					if (entry.textures[i] && (i == 2 || !entry.textures[i]->resource.reconstructNormal))
-						pendingViews[i] = entry.textures[i]->resource.view;
+			if (ShouldApplyToEntry(entry)) {
+				data.profile = DefaultData(entry.head);
+				data.profile.skinDetailParams.w = 0;
+				if (entry.ready && entry.revision == revision && entry.characterRevision == characterRevision) {
+					data.profile = MakeData(entry.effective, entry.head);
+					for (size_t i = 0; i < entry.textures.size(); ++i) {
+						if (entry.textures[i] && (i == 2 || !entry.textures[i]->resource.reconstructNormal))
+							pendingViews[i] = entry.textures[i]->resource.view;
+					}
+					data.materialFlags = float4{ float(bool(pendingViews[0])), float(bool(pendingViews[1])),
+						float(entry.textures[2] && entry.textures[2]->resource.reconstructNormal), float(entry.thickness) };
+					if (!pendingViews[2])
+						data.profile.skinDetailParams.w = 0;
+					if (editor.open && editor.previewWetness >= 0 &&
+						((!editor.draftKey.empty() && (entry.activeKey == editor.draftKey || entry.diffuseKey == editor.draftKey || entry.normalKey == editor.draftKey)) ||
+							(!entry.target.empty() && entry.target == editor.draftTarget.key)))
+						data.skinPerGeometry = float4{ editor.previewWetness, 0, 0, 0 };
 				}
-				data.materialFlags = float4{ float(bool(pendingViews[0])), float(bool(pendingViews[1])),
-					float(entry.textures[2] && entry.textures[2]->resource.reconstructNormal), float(entry.thickness) };
-				if (!pendingViews[2])
-					data.profile.skinDetailParams.w = 0;
-				if (editor.open && editor.previewWetness >= 0 &&
-					((!editor.draftKey.empty() && (entry.activeKey == editor.draftKey || entry.diffuseKey == editor.draftKey || entry.normalKey == editor.draftKey)) ||
-						(!entry.target.empty() && entry.target == editor.draftTarget.key)))
-					data.skinPerGeometry = float4{ editor.previewWetness, 0, 0, 0 };
 			}
 		}
 	}

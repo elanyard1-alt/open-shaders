@@ -1,0 +1,52 @@
+name: Build Custom CommunityShaders DLL (UBE Skin)
+
+on:
+  push:
+    branches:
+      - v2.29.0-ube-skin
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-dll:
+    name: Build CommunityShaders.dll (vs2026 ALL)
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+        with:
+          cache-key-suffix: "cpp-vs2026-ube"
+          cmake-preset: ALL
+          build-dir: build/ALL
+
+      - name: Build using run-cmake
+        uses: lukka/run-cmake@v10
+        with:
+          configurePreset: ALL
+          configurePresetAdditionalArgs: "['-DBUILD_SHADER_TESTS=OFF']"
+          buildPreset: ALL
+
+      - name: Verify built DLL
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path dist, build/ALL -Recurse -Filter "CommunityShaders.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dll) { throw "CommunityShaders.dll not found after build!" }
+          Write-Host "Built DLL: $($dll.FullName) ($($dll.Length) bytes)"
+          New-Item -ItemType Directory -Force -Path upload_pkg/SKSE/Plugins | Out-Null
+          Copy-Item $dll.FullName upload_pkg/SKSE/Plugins/CommunityShaders.dll -Force
+          $pdb = Join-Path $dll.DirectoryName "CommunityShaders.pdb"
+          if (Test-Path $pdb) { Copy-Item $pdb upload_pkg/SKSE/Plugins/CommunityShaders.pdb -Force }
+
+      - name: Upload CommunityShaders DLL
+        uses: actions/upload-artifact@v7
+        with:
+          name: CommunityShaders-UBE-Skin-v2.29.0
+          path: upload_pkg/
+          retention-days: 30

@@ -52,9 +52,18 @@ struct Skin : Feature
 	void BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass);
 	void RestoreSampler();
 
+	enum class Scope : int
+	{
+		All = 0,
+		PlayerOnly = 1,
+		PlayerUBEOnly = 2,
+		UBEOnly = 3
+	};
+
 	struct Settings
 	{
 		bool EnableSkin = false;
+		int ApplyScope = static_cast<int>(Scope::UBEOnly);
 		SkinMaterials::Parameters DefaultProfile;
 		std::string DetailTexture = "Data/Shaders/Skin/skin_detail_n.dds";
 		float ExtraSkinWetness = 0.0f;
@@ -220,6 +229,8 @@ private:
 	const SkinCharacters::Customization* FindCustomization(const std::string& a_target, const SkinCharacters::State& a_state) const;
 	SkinMaterials::Material Compose(const std::string& a_key, const SkinCharacters::Customization* a_customization, Layer a_upTo);
 	void Prepare(GeometryEntry& a_entry, const SkinCharacters::State& a_state);
+	bool ShouldApplyToActor(RE::Actor* a_actor) const;
+	bool ShouldApplyToEntry(const GeometryEntry& a_entry) const;
 	SkinData MakeData(const SkinMaterials::Material& a_material, bool a_head) const;
 	const SkinData& DefaultData(bool a_head);
 	GeometryEntry& Observe(RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property);
